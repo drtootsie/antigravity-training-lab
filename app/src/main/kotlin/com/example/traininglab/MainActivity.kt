@@ -20,6 +20,7 @@ import com.example.traininglab.ui.TrackArchitectScreen
 import com.example.traininglab.ui.theme.PitchBlack
 import com.example.traininglab.ui.theme.TrainingLabTheme
 import com.example.traininglab.ui.theme.VoltLime
+import com.example.traininglab.util.DeviceUsageTracker
 
 enum class TrainingTab {
     JUMP_ROPE,
@@ -31,9 +32,13 @@ enum class TrainingTab {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DeviceUsageTracker.initSession(this)
         setContent {
             TrainingLabTheme {
                 var currentTab by remember { mutableStateOf(TrainingTab.GOALS_HEALTH) }
+                LaunchedEffect(currentTab) {
+                    DeviceUsageTracker.logScreen(this@MainActivity, "Tab_${currentTab.name}")
+                }
 
                 Scaffold(
                     bottomBar = {
