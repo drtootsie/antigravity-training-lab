@@ -3,9 +3,23 @@ name: Build TrainingLab APK
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'AGENTS.md'
+      - 'docs/**'
+      - 'LICENSE'
   pull_request:
     branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'AGENTS.md'
+      - 'docs/**'
+      - 'LICENSE'
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
