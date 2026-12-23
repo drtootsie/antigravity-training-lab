@@ -1,5 +1,6 @@
 package com.example.traininglab.ui
 
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,6 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -20,6 +22,9 @@ import androidx.compose.ui.unit.sp
 import com.example.traininglab.data.AntigravityBridge
 import com.example.traininglab.ui.theme.*
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 data class TrackPreset(
     val id: String,
@@ -34,8 +39,18 @@ data class TrackPreset(
 
 @Composable
 fun TrackArchitectScreen() {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val prefs = remember { context.getSharedPreferences("training_lab_prefs", Context.MODE_PRIVATE) }
+    val backendUrl = prefs.getString("backend_url", "http://localhost:8000") ?: "http://localhost:8000"
     var selectedPreset by remember { mutableStateOf("8x400") }
+    var useCustom by remember { mutableStateOf(false) }
+    var customTitle by remember { mutableStateOf("6 × 600m + KB Waves") }
+    var customRepeats by remember { mutableStateOf("6") }
+    var customDistance by remember { mutableStateOf("600") }
+    var customSplit by remember { mutableStateOf("1:54 (5:05/mi)") }
+    var customRest by remember { mutableStateOf("75s jog + 4x15 KB swings") }
+    var includeTendonFinisher by remember { mutableStateOf(true) }
     var pushStatus by remember { mutableStateOf<String?>(null) }
     var isPushing by remember { mutableStateOf(false) }
 
@@ -84,7 +99,24 @@ fun TrackArchitectScreen() {
         )
     }
 
-    val currentWorkout = presets.firstOrNull { it.id == selectedPreset } ?: presets.first()
+    val activeWorkout = if (useCustom) {
+        val reps = customRepeats.toIntOrNull()?.coerceIn(1, 30) ?: 6
+        val dist = customDistance.toIntOrNull()?.coerceIn(50, 5000) ?: 600
+        val finisherSuffix = if (includeTendonFinisher) " + 2x15 Tendon Armor" else ""
+        TrackPreset(
+            id = "custom",
+            name = customTitle.ifBlank { "Custom Interval Circuit" },
+            description = "Custom interval & circuit session$finisherSuffix",
+            totalVolume = "${reps * dist}m + warmup",
+            repeats = reps,
+            distanceMeters = dist,
+            targetSplit = customSplit,
+            restDuration = customRest
+        )
+    } else {
+        presets.firstOrNull { it.id == selectedPreset } ?: presets.first()
+    }
+    val currentWorkout = activeWorkout
 
     Column(
         modifier = Modifier
@@ -92,14 +124,85 @@ fun TrackArchitectScreen() {
             .background(PitchBlack)
             .padding(16.dp)
     ) {
-        Text(
-            text = "⚡ TRACK WORKOUT ARCHITECT",
-            fontFamily = FontFamily.Monospace,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            color = CyberCyan,
-            letterSpacing = 1.2.sp
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "⚡ TRACK & CIRCUIT ARCHITECT",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = CyberCyan,
+                letterSpacing = 1.2.sp
+            )
+            TextButton(onClick = { useCustom = !useCustom }) {
+                Text(
+                    text = if (useCustom) "PRESETS" else "+ CUSTOM BUILDER",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = VoltLime
+                )
+            }
+        }
+
+        if (useCustom) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp)
+                    .border(1.dp, VoltLime.copy(alpha = 0.5f), RoundedCornerShape(10.dp)),
+                colors = CardDefaults.cardColors(containerColor = CardSurface)
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = customTitle,
+                        onValueChange = { customTitle = it },
+                        label = { Text("Workout Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = customRepeats,
+                            onValueChange = { customRepeats = it },
+                            label = { Text("Reps") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = customDistance,
+                            onValueChange = { customDistance = it },
+                            label = { Text("Meters") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = customSplit,
+                            onValueChange = { customSplit = it },
+                            label = { Text("Target Split") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = customRest,
+                            onValueChange = { customRest = it },
+                            label = { Text("Rest / Circuit") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = includeTendonFinisher, onCheckedChange = { includeTendonFinisher = it })
+                        Text("Include 2×15 Tendon Armor Finisher", fontSize = 12.sp, color = TextWhite)
+                    }
+                }
+            }
+        }
 
         Spacer(modifier = Modifier.height(14.dp))
 
@@ -252,42 +355,84 @@ fun TrackArchitectScreen() {
             Spacer(modifier = Modifier.height(10.dp))
         }
 
-        // 1-Tap Garmin Watch Push Button
-        Button(
-            onClick = {
-                scope.launch {
-                    isPushing = true
-                    val success = AntigravityBridge.pushWorkoutToGarminQueue(
-                        workoutTitle = currentWorkout.name,
-                        details = "Structure: ${currentWorkout.repeats}x ${currentWorkout.distanceMeters}m @ ${currentWorkout.targetSplit}, Rest: ${currentWorkout.restDuration}"
-                    )
-                    isPushing = false
-                    pushStatus = if (success) {
-                        "✅ Dispatched to Garmin Watch via Antigravity Bus!"
-                    } else {
-                        "⚠️ Dispatched locally: Queued for Garmin Connect Sync."
-                    }
-                }
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(54.dp),
-            shape = RoundedCornerShape(8.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = CyberCyan,
-                contentColor = PitchBlack
-            ),
-            enabled = !isPushing
+        // Save to Planner + 1-Tap Garmin Watch Push Buttons
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (isPushing) {
-                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = PitchBlack)
-            } else {
+            OutlinedButton(
+                onClick = {
+                    scope.launch {
+                        isPushing = true
+                        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                        val saved = AntigravityBridge.createPlannedWorkout(
+                            date = today,
+                            title = currentWorkout.name,
+                            modality = "track",
+                            intensity = "high",
+                            durationMin = 50,
+                            notes = "${currentWorkout.repeats}x${currentWorkout.distanceMeters}m @ ${currentWorkout.targetSplit} (${currentWorkout.restDuration})",
+                            baseUrl = backendUrl
+                        )
+                        isPushing = false
+                        pushStatus = if (saved) {
+                            "📅 Saved '${currentWorkout.name}' to today's /api/plan!"
+                        } else {
+                            "⚠️ Backend offline — unable to save to /api/plan."
+                        }
+                    }
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .height(54.dp),
+                shape = RoundedCornerShape(8.dp),
+                enabled = !isPushing
+            ) {
                 Text(
-                    text = "📡 PUSH WORKOUT TO GARMIN WATCH",
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 14.sp,
-                    fontFamily = FontFamily.Monospace
+                    text = "📅 SAVE PLAN",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = VoltLime
                 )
+            }
+
+            Button(
+                onClick = {
+                    scope.launch {
+                        isPushing = true
+                        val success = AntigravityBridge.pushWorkoutToGarminQueue(
+                            workoutTitle = currentWorkout.name,
+                            details = "Structure: ${currentWorkout.repeats}x ${currentWorkout.distanceMeters}m @ ${currentWorkout.targetSplit}, Rest: ${currentWorkout.restDuration}"
+                        )
+                        isPushing = false
+                        pushStatus = if (success) {
+                            "✅ Dispatched to Garmin Watch via Antigravity Bus!"
+                        } else {
+                            "⚠️ Dispatched locally: Queued for Garmin Connect Sync."
+                        }
+                    }
+                },
+                modifier = Modifier
+                    .weight(1.3f)
+                    .height(54.dp),
+                shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = CyberCyan,
+                    contentColor = PitchBlack
+                ),
+                enabled = !isPushing
+            ) {
+                if (isPushing) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), color = PitchBlack)
+                } else {
+                    Text(
+                        text = "📡 PUSH GARMIN",
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 13.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
             }
         }
     }
