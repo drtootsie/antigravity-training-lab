@@ -26,7 +26,10 @@ import kotlinx.coroutines.launch
 data class ChatMessage(val sender: String, val text: String, val isUser: Boolean)
 
 @Composable
-fun AskAgyScreen() {
+fun AskAgyScreen(
+    pendingPrompt: String? = null,
+    onConsumedPendingPrompt: () -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("training_lab_prefs", Context.MODE_PRIVATE) }
@@ -38,16 +41,28 @@ fun AskAgyScreen() {
         mutableStateListOf(
             ChatMessage(
                 sender = "ANTIGRAVITY COACH",
-                text = "⚡ Live Coach connected. Ask for this week's plan, adapt today's session to readiness, or calculate track/jump-rope splits.",
+                text = "⚡ Live Coach connected. Ask for this week's plan, adapt today's session to readiness, or debrief your latest run.",
                 isUser = false
             )
         )
     }
 
+    LaunchedEffect(pendingPrompt) {
+        if (!pendingPrompt.isNullOrBlank() && !isLoading) {
+            val queryText = pendingPrompt.trim()
+            onConsumedPendingPrompt()
+            messages.add(ChatMessage("PAUL", queryText, isUser = true))
+            isLoading = true
+            val response = AntigravityBridge.askAntigravity(queryText, backendUrl)
+            messages.add(ChatMessage("ANTIGRAVITY COACH", response, isUser = false))
+            isLoading = false
+        }
+    }
+
     val quickQuestions = listOf(
+        "Debrief latest run",
         "Show this week's plan",
-        "Adapt today to readiness",
-        "Should I do speedwork today?"
+        "Adapt today to readiness"
     )
 
     Column(

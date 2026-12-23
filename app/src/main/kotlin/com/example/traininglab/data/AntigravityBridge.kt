@@ -36,6 +36,10 @@ data class AthleticHealthTelemetry(
     val polarizedStatus: String = "80/20 ON TRACK",
     val blockWeek: Int = 1,
     val isDeloadWeek: Boolean = false,
+    val acwr28d: Double? = null,
+    val acwrStatus: String = "NO_DATA",
+    val acute7dLoad: Double = 0.0,
+    val chronic28dLoad: Double = 0.0,
     val latestWorkoutEval: LatestWorkoutEval? = null,
     val recentRuns: List<RecentRunItem> = emptyList(),
     val activeBlock: String = "",
@@ -54,7 +58,11 @@ data class LatestWorkoutEval(
     val grade: String,
     val verdict: String,
     val rpe: Int? = null,
-    val shoe: String? = null
+    val shoe: String? = null,
+    val ef: Double? = null,
+    val efDeltaPct: Double? = null,
+    val paHrPct: Double? = null,
+    val driftStatus: String = "NO_HR_DATA"
 )
 
 data class RecentRunItem(
@@ -165,9 +173,18 @@ object AntigravityBridge {
                     grade = latestEvalObj.optString("grade", "B+"),
                     verdict = latestEvalObj.optString("verdict", ""),
                     rpe = if (latestEvalObj.isNull("rpe")) null else latestEvalObj.optInt("rpe"),
-                    shoe = latestEvalObj.optString("shoe", "").ifBlank { null }
+                    shoe = latestEvalObj.optString("shoe", "").ifBlank { null },
+                    ef = if (latestEvalObj.isNull("ef")) null else latestEvalObj.optDouble("ef"),
+                    efDeltaPct = if (latestEvalObj.isNull("ef_delta_pct")) null else latestEvalObj.optDouble("ef_delta_pct"),
+                    paHrPct = if (latestEvalObj.isNull("pa_hr_pct")) null else latestEvalObj.optDouble("pa_hr_pct"),
+                    driftStatus = latestEvalObj.optString("drift_status", "NO_HR_DATA")
                 )
             } else null
+            val acwrVal = if (metrics.isNull("acwr_28d")) {
+                if (metrics.isNull("acwr_weighted")) null else metrics.optDouble("acwr_weighted")
+            } else {
+                metrics.optDouble("acwr_28d")
+            }
             AthleticHealthTelemetry(
                 readinessScore = score,
                 readinessAssessment = json.optString("headline", "Readiness $status"),
@@ -192,6 +209,10 @@ object AntigravityBridge {
                 polarizedStatus = pol.optString("status", "80/20 ON TRACK"),
                 blockWeek = json.optInt("block_week", 1),
                 isDeloadWeek = json.optBoolean("is_deload_week", false),
+                acwr28d = acwrVal,
+                acwrStatus = metrics.optString("acwr_status", "NO_DATA"),
+                acute7dLoad = metrics.optDouble("acute_7d_load", 0.0),
+                chronic28dLoad = metrics.optDouble("chronic_28d_load", 0.0),
                 latestWorkoutEval = parsedLatestEval,
                 recentRuns = parsedRuns,
                 activeBlock = json.optString("active_block", ""),
@@ -452,6 +473,34 @@ object AntigravityBridge {
 
     suspend fun askAntigravity(query: String, baseUrl: String = BASE_URL): String = withContext(Dispatchers.IO) {
         val lower = query.lowercase(Locale.US)
+        if ("debrief" in lower) {
+            val live = fetchLiveHealthTelemetry(baseUrl)
+            val eval = live.latestWorkoutEval
+            if (eval != null) {
+                val driftNote = if (eval.paHrPct != null) {
+                    "Pa:Hr ${eval.paHrPct}% (${eval.driftStatus}${if (eval.ef != null) ", EF ${eval.ef}" else ""})"
+                } else {
+                    "No HR drift telemetry"
+                }
+                val acwrNote = if (live.acwr28d != null) {
+                    "ACWR ${String.format(Locale.US, "%.2f", live.acwr28d)} (${live.acwrStatus})"
+                } else {
+                    "ACWR ${live.acwrStatus}"
+                }
+                val nextCue = when {
+                    live.status == "RED" || live.acwrStatus == "SPIKE_RISK" ->
+                        "Tomorrow: swap impact for 35m Peloton Z1/Z2 flush + Tendon Armor."
+                    eval.driftStatus == "CARDIAC DRIFT" ->
+                        "Tomorrow: cap HR strictly <=142 bpm Z2 + extra electrolytes before running."
+                    else ->
+                        "Tomorrow: ${live.prescribedSession.ifBlank { "proceed with scheduled aerobic/track work" }}."
+                }
+                return@withContext "🧠 POST-RUN DEBRIEF // ${eval.title} (${eval.date})\n" +
+                    "• Score: ${eval.score10}/10 (${eval.grade}) — ${eval.verdict}\n" +
+                    "• Drift & Shoe: $driftNote • ${eval.shoe ?: "Untagged"} • RPE ${eval.rpe ?: "?"}/10\n" +
+                    "• Load & Next: $acwrNote • 80/20 Easy ${live.polarizedEasyPct.toInt()}% • $nextCue"
+            }
+        }
         if ("adapt" in lower) {
             return@withContext "⚡ Plan Adapt: ${adaptTodayPlan(baseUrl)}"
         }
