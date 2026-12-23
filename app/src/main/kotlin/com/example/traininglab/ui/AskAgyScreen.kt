@@ -1,5 +1,6 @@
 package com.example.traininglab.ui
 
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,6 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -24,8 +26,14 @@ import kotlinx.coroutines.launch
 data class ChatMessage(val sender: String, val text: String, val isUser: Boolean)
 
 @Composable
-fun AskAgyScreen() {
+fun AskAgyScreen(
+    pendingPrompt: String? = null,
+    onConsumedPendingPrompt: () -> Unit = {}
+) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val prefs = remember { context.getSharedPreferences("training_lab_prefs", Context.MODE_PRIVATE) }
+    val backendUrl = prefs.getString("backend_url", "http://localhost:8000") ?: "http://localhost:8000"
     var prompt by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(false) }
 
@@ -33,16 +41,28 @@ fun AskAgyScreen() {
         mutableStateListOf(
             ChatMessage(
                 sender = "ANTIGRAVITY COACH",
-                text = "⚡ Connected to Antigravity on Pepper-GCP. Ask me to calculate interval splits, suggest jump rope cadence progressions, or review your Garmin training load.",
+                text = "⚡ Live Coach connected. Ask for this week's plan, adapt today's session to readiness, or debrief your latest run.",
                 isUser = false
             )
         )
     }
 
+    LaunchedEffect(pendingPrompt) {
+        if (!pendingPrompt.isNullOrBlank() && !isLoading) {
+            val queryText = pendingPrompt.trim()
+            onConsumedPendingPrompt()
+            messages.add(ChatMessage("PAUL", queryText, isUser = true))
+            isLoading = true
+            val response = AntigravityBridge.askAntigravity(queryText, backendUrl)
+            messages.add(ChatMessage("ANTIGRAVITY COACH", response, isUser = false))
+            isLoading = false
+        }
+    }
+
     val quickQuestions = listOf(
-        "Pace targets for 5:40 mile?",
-        "High-cadence jump rope protocol",
-        "Should I do speedwork today based on sleep?"
+        "Debrief latest run",
+        "Show this week's plan",
+        "Adapt today to readiness"
     )
 
     Column(
@@ -159,7 +179,7 @@ fun AskAgyScreen() {
                         isLoading = true
 
                         scope.launch {
-                            val response = AntigravityBridge.askAntigravity(queryText)
+                            val response = AntigravityBridge.askAntigravity(queryText, backendUrl)
                             messages.add(ChatMessage("ANTIGRAVITY COACH", response, isUser = false))
                             isLoading = false
                         }
