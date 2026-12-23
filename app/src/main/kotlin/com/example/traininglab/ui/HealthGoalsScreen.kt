@@ -275,6 +275,38 @@ fun HealthGoalsScreen() {
                         }
                     }
 
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Tendon Streak: ${telemetry.tendonStreakDays}d • Barefoot 7d: ${telemetry.barefootVolumePct}%",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            color = TextMuted
+                        )
+                        TextButton(
+                            onClick = {
+                                scope.launch {
+                                    actionFeedback = AntigravityBridge.adaptTodayPlan(backendUrl, calvesTight = true)
+                                    plannedWorkouts = AntigravityBridge.fetchPlannedWorkouts(backendUrl)
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "🦶 CALVES TIGHT",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = HighEnergyOrange
+                            )
+                        }
+                    }
+
                     if (!actionFeedback.isNullOrBlank()) {
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(

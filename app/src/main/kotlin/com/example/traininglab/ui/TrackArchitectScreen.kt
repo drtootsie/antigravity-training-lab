@@ -1,6 +1,10 @@
 package com.example.traininglab.ui
 
 import android.content.Context
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,6 +25,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.traininglab.data.AntigravityBridge
 import com.example.traininglab.ui.theme.*
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -43,6 +49,56 @@ fun TrackArchitectScreen() {
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("training_lab_prefs", Context.MODE_PRIVATE) }
     val backendUrl = prefs.getString("backend_url", "http://localhost:8000") ?: "http://localhost:8000"
+
+    var pacerActive by remember { mutableStateOf(false) }
+    var pacerCadenceSpm by remember { mutableStateOf(180) }
+    var pacerRep by remember { mutableStateOf(1) }
+    var pacerIsRest by remember { mutableStateOf(false) }
+    var pacerElapsedSec by remember { mutableStateOf(0) }
+
+    val vibrator = remember(context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+            vm?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        }
+    }
+
+    LaunchedEffect(pacerActive, pacerIsRest, pacerRep) {
+        if (!pacerActive) return@LaunchedEffect
+        pacerElapsedSec = 0
+        while (isActive && pacerActive) {
+            delay(1000L)
+            pacerElapsedSec++
+            if (pacerIsRest && pacerElapsedSec >= 90) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vibrator?.vibrate(VibrationEffect.createOneShot(180, VibrationEffect.DEFAULT_AMPLITUDE))
+                } else {
+                    @Suppress("DEPRECATION")
+                    vibrator?.vibrate(180)
+                }
+                pacerIsRest = false
+                pacerRep++
+                pacerElapsedSec = 0
+            }
+        }
+    }
+
+    LaunchedEffect(pacerActive, pacerIsRest, pacerCadenceSpm) {
+        if (!pacerActive || pacerIsRest) return@LaunchedEffect
+        val beatIntervalMs = 60_000L / pacerCadenceSpm.coerceAtLeast(120)
+        while (isActive && pacerActive && !pacerIsRest) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator?.vibrate(VibrationEffect.createOneShot(25, 130))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator?.vibrate(25)
+            }
+            delay(beatIntervalMs)
+        }
+    }
     var selectedPreset by remember { mutableStateOf("8x400") }
     var useCustom by remember { mutableStateOf(false) }
     var customTitle by remember { mutableStateOf("6 × 600m + KB Waves") }
@@ -205,6 +261,110 @@ fun TrackArchitectScreen() {
         }
 
         Spacer(modifier = Modifier.height(14.dp))
+
+        // Selected Workout Summary Card
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, CardBorder, RoundedCornerShape(10.dp)),
+            colors = CardDefaults.cardColors(containerColor = CardSurface)
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (pacerActive) {
+                            if (pacerIsRest) "⏱️ REST • ${pacerElapsedSec}s / 90s" else "🏃 PACER ON • $pacerCadenceSpm SPM • REP $pacerRep/${currentWorkout.repeats}"
+                        } else {
+                            "🏃 180 SPM HAPTIC PACER"
+                        },
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (pacerActive) VoltLime else CyberCyan
+                    )
+                    Text(
+                        text = String.format(Locale.US, "%02d:%02d", pacerElapsedSec / 60, pacerElapsedSec % 60),
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TextWhite
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf(176, 180, 182, 186).forEach { spm ->
+                        val active = pacerCadenceSpm == spm
+                        OutlinedButton(
+                            onClick = { pacerCadenceSpm = spm },
+                            modifier = Modifier.weight(1f).height(34.dp),
+                            contentPadding = PaddingValues(0.dp)
+                        ) {
+                            Text(
+                                text = "$spm",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (active) VoltLime else TextMuted
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = {
+                            if (!pacerActive) {
+                                pacerRep = 1
+                                pacerIsRest = false
+                                pacerActive = true
+                            } else if (!pacerIsRest) {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    vibrator?.vibrate(VibrationEffect.createOneShot(180, VibrationEffect.DEFAULT_AMPLITUDE))
+                                } else {
+                                    @Suppress("DEPRECATION")
+                                    vibrator?.vibrate(180)
+                                }
+                                if (pacerRep >= currentWorkout.repeats) {
+                                    pacerActive = false
+                                } else {
+                                    pacerIsRest = true
+                                }
+                            } else {
+                                pacerIsRest = false
+                                pacerRep++
+                            }
+                        },
+                        modifier = Modifier.height(34.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (pacerActive) HighEnergyOrange else VoltLime,
+                            contentColor = PitchBlack
+                        )
+                    ) {
+                        Text(
+                            text = if (!pacerActive) "START" else if (!pacerIsRest) "LAP/REST" else "GO REP",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                    if (pacerActive) {
+                        TextButton(
+                            onClick = { pacerActive = false; pacerIsRest = false },
+                            contentPadding = PaddingValues(horizontal = 6.dp)
+                        ) {
+                            Text("STOP", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = TextMuted)
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
 
         // Selected Workout Summary Card
         Card(

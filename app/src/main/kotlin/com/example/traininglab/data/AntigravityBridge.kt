@@ -28,6 +28,8 @@ data class AthleticHealthTelemetry(
     val prescribedSession: String = "",
     val recommendedShoe: String = "",
     val tendonArmorDoneToday: Boolean = false,
+    val tendonStreakDays: Int = 0,
+    val barefootVolumePct: Double = 0.0,
     val activeBlock: String = "",
     val goalText: String = ""
 )
@@ -113,6 +115,8 @@ object AntigravityBridge {
                 prescribedSession = json.optString("prescribed_session", ""),
                 recommendedShoe = json.optString("recommended_shoe", ""),
                 tendonArmorDoneToday = json.optBoolean("tendon_armor_done_today", false),
+                tendonStreakDays = metrics.optInt("tendon_streak_days", 0),
+                barefootVolumePct = metrics.optDouble("barefoot_volume_pct", 0.0),
                 activeBlock = json.optString("active_block", ""),
                 goalText = json.optString("goal", "")
             )
@@ -152,9 +156,14 @@ object AntigravityBridge {
         }
     }
 
-    suspend fun adaptTodayPlan(baseUrl: String = BASE_URL): String = withContext(Dispatchers.IO) {
+    suspend fun adaptTodayPlan(baseUrl: String = BASE_URL, calvesTight: Boolean = false): String = withContext(Dispatchers.IO) {
         try {
-            val conn = (URL("${baseUrl.trimEnd('/')}/api/plan/adapt").openConnection() as HttpURLConnection).apply {
+            val urlStr = if (calvesTight) {
+                "${baseUrl.trimEnd('/')}/api/plan/adapt?calves_tight=true"
+            } else {
+                "${baseUrl.trimEnd('/')}/api/plan/adapt"
+            }
+            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 5000
                 readTimeout = 5000
@@ -165,7 +174,13 @@ object AntigravityBridge {
             val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
             val count = json.optInt("adapted_count", 0)
             val status = json.optString("readiness_status", "GREEN")
-            if (count > 0) "Adapted $count session(s) for $status readiness" else "No changes needed ($status)"
+            if (count > 0) {
+                if (calvesTight) "🦶 Calves Tight gate: adapted $count session(s) to Z2 + Tendon Armor"
+                else "Adapted $count session(s) for $status readiness"
+            } else {
+                if (calvesTight) "🦶 Calves Tight logged — no hard track sessions scheduled today"
+                else "No changes needed ($status)"
+            }
         } catch (e: Exception) {
             "Backend unreachable (${e.javaClass.simpleName})"
         }
