@@ -2,6 +2,7 @@ package com.example.traininglab.data
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
@@ -21,7 +22,24 @@ data class AthleticHealthTelemetry(
     val deepSleepPercent: Int = 22,
     val remSleepPercent: Int = 24,
     val syncSource: String = "RingConn • Health Connect",
-    val lastUpdated: String = "Today, 6:30 AM"
+    val lastUpdated: String = "Today, 6:30 AM",
+    val isLive: Boolean = false,
+    val status: String = "GREEN",
+    val prescribedSession: String = "",
+    val recommendedShoe: String = "",
+    val tendonArmorDoneToday: Boolean = false,
+    val activeBlock: String = "",
+    val goalText: String = ""
+)
+
+data class PlannedWorkoutItem(
+    val id: Int,
+    val date: String,
+    val title: String,
+    val modality: String,
+    val intensity: String,
+    val durationMin: Int,
+    val adaptedFrom: String? = null
 )
 
 data class DynamicFocusDirective(
@@ -56,9 +74,121 @@ object AntigravityBridge {
             totalSleepFormatted = "7h 42m",
             deepSleepPercent = 22,
             remSleepPercent = 24,
-            syncSource = "RingConn • Health Connect",
-            lastUpdated = "Today, $nowFormatted"
+            syncSource = "RingConn • Health Connect (Offline)",
+            lastUpdated = "Today, $nowFormatted",
+            isLive = false
         )
+    }
+
+    suspend fun fetchLiveHealthTelemetry(baseUrl: String = BASE_URL): AthleticHealthTelemetry = withContext(Dispatchers.IO) {
+        val nowFormatted = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
+        try {
+            val conn = (URL("${baseUrl.trimEnd('/')}/api/readiness").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 4000
+                readTimeout = 4000
+            }
+            if (conn.responseCode !in 200..299) return@withContext getLiveHealthTelemetry()
+            val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+            val status = json.optString("status", "GREEN").uppercase()
+            val score = when (status) {
+                "GREEN" -> 90
+                "AMBER" -> 76
+                else -> 58
+            }
+            val metrics = json.optJSONObject("metrics") ?: JSONObject()
+            AthleticHealthTelemetry(
+                readinessScore = score,
+                readinessAssessment = json.optString("headline", "Readiness $status"),
+                restingHeartRate = metrics.optInt("resting_hr", 49).let { if (it <= 0) 49 else it },
+                baselineRhr = 54,
+                hrvScore = metrics.optInt("hrv", 62).let { if (it <= 0) 62 else it },
+                totalSleepFormatted = "Live Sync",
+                deepSleepPercent = metrics.optInt("deep_pct", 22).let { if (it <= 0) 22 else it },
+                remSleepPercent = metrics.optInt("rem_pct", 24).let { if (it <= 0) 24 else it },
+                syncSource = "Live • Holistic Health API",
+                lastUpdated = "Live, $nowFormatted",
+                isLive = true,
+                status = status,
+                prescribedSession = json.optString("prescribed_session", ""),
+                recommendedShoe = json.optString("recommended_shoe", ""),
+                tendonArmorDoneToday = json.optBoolean("tendon_armor_done_today", false),
+                activeBlock = json.optString("active_block", ""),
+                goalText = json.optString("goal", "")
+            )
+        } catch (_: Exception) {
+            getLiveHealthTelemetry()
+        }
+    }
+
+    suspend fun fetchPlannedWorkouts(baseUrl: String = BASE_URL): List<PlannedWorkoutItem> = withContext(Dispatchers.IO) {
+        try {
+            val conn = (URL("${baseUrl.trimEnd('/')}/api/plan").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 4000
+                readTimeout = 4000
+            }
+            if (conn.responseCode !in 200..299) return@withContext emptyList()
+            val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+            val arr: JSONArray = json.optJSONArray("workouts") ?: return@withContext emptyList()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    add(
+                        PlannedWorkoutItem(
+                            id = o.optInt("id"),
+                            date = o.optString("date"),
+                            title = o.optString("title"),
+                            modality = o.optString("modality", "run"),
+                            intensity = o.optString("intensity", "moderate"),
+                            durationMin = o.optInt("duration_min", 45),
+                            adaptedFrom = o.optString("adapted_from", "").ifBlank { null }
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun adaptTodayPlan(baseUrl: String = BASE_URL): String = withContext(Dispatchers.IO) {
+        try {
+            val conn = (URL("${baseUrl.trimEnd('/')}/api/plan/adapt").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 5000
+                readTimeout = 5000
+                doOutput = true
+            }
+            OutputStreamWriter(conn.outputStream).use { it.write("") }
+            if (conn.responseCode !in 200..299) return@withContext "Adapt failed (${conn.responseCode})"
+            val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+            val count = json.optInt("adapted_count", 0)
+            val status = json.optString("readiness_status", "GREEN")
+            if (count > 0) "Adapted $count session(s) for $status readiness" else "No changes needed ($status)"
+        } catch (e: Exception) {
+            "Backend unreachable (${e.javaClass.simpleName})"
+        }
+    }
+
+    suspend fun logTendonArmor(repsPerLeg: Int = 15, baseUrl: String = BASE_URL): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val conn = (URL("${baseUrl.trimEnd('/')}/api/tendon-armor").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 5000
+                readTimeout = 5000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+            }
+            val body = JSONObject().apply {
+                put("reps_per_leg", repsPerLeg)
+                put("notes", "Logged from TrainingLab Mobile")
+            }
+            OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
+            conn.responseCode in 200..299
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun computeDynamicFocus(telemetry: AthleticHealthTelemetry, daysToRace: Int): DynamicFocusDirective {
