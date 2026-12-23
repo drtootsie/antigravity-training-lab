@@ -36,6 +36,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             TrainingLabTheme {
                 var currentTab by remember { mutableStateOf(TrainingTab.GOALS_HEALTH) }
+                var pendingAgyPrompt by remember { mutableStateOf<String?>(null) }
                 LaunchedEffect(currentTab) {
                     DeviceUsageTracker.logScreen(this@MainActivity, "Tab_${currentTab.name}")
                 }
@@ -103,10 +104,18 @@ class MainActivity : ComponentActivity() {
                             .background(PitchBlack)
                     ) {
                         when (currentTab) {
-                            TrainingTab.GOALS_HEALTH -> HealthGoalsScreen()
+                            TrainingTab.GOALS_HEALTH -> HealthGoalsScreen(
+                                onAskAgyDebrief = { debriefQuery ->
+                                    pendingAgyPrompt = debriefQuery
+                                    currentTab = TrainingTab.ASK_AGY
+                                }
+                            )
                             TrainingTab.JUMP_ROPE -> JumpRopeScreen()
                             TrainingTab.TRACK_ARCHITECT -> TrackArchitectScreen()
-                            TrainingTab.ASK_AGY -> AskAgyScreen()
+                            TrainingTab.ASK_AGY -> AskAgyScreen(
+                                pendingPrompt = pendingAgyPrompt,
+                                onConsumedPendingPrompt = { pendingAgyPrompt = null }
+                            )
                         }
                     }
                 }

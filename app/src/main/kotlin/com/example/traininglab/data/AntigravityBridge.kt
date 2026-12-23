@@ -2,6 +2,7 @@ package com.example.traininglab.data
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
@@ -21,7 +22,66 @@ data class AthleticHealthTelemetry(
     val deepSleepPercent: Int = 22,
     val remSleepPercent: Int = 24,
     val syncSource: String = "RingConn • Health Connect",
-    val lastUpdated: String = "Today, 6:30 AM"
+    val lastUpdated: String = "Today, 6:30 AM",
+    val isLive: Boolean = false,
+    val status: String = "GREEN",
+    val prescribedSession: String = "",
+    val recommendedShoe: String = "",
+    val tendonArmorDoneToday: Boolean = false,
+    val tendonStreakDays: Int = 0,
+    val barefootVolumePct: Double = 0.0,
+    val polarizedEasyPct: Double = 80.0,
+    val polarizedGrayPct: Double = 0.0,
+    val polarizedHardPct: Double = 20.0,
+    val polarizedStatus: String = "80/20 ON TRACK",
+    val blockWeek: Int = 1,
+    val isDeloadWeek: Boolean = false,
+    val acwr28d: Double? = null,
+    val acwrStatus: String = "NO_DATA",
+    val acute7dLoad: Double = 0.0,
+    val chronic28dLoad: Double = 0.0,
+    val latestWorkoutEval: LatestWorkoutEval? = null,
+    val recentRuns: List<RecentRunItem> = emptyList(),
+    val activeBlock: String = "",
+    val goalText: String = ""
+)
+
+data class LatestWorkoutEval(
+    val activityId: String,
+    val title: String,
+    val date: String,
+    val distanceMiles: Double,
+    val durationMin: Double,
+    val avgHr: Int?,
+    val paceStr: String,
+    val score10: Double,
+    val grade: String,
+    val verdict: String,
+    val rpe: Int? = null,
+    val shoe: String? = null,
+    val ef: Double? = null,
+    val efDeltaPct: Double? = null,
+    val paHrPct: Double? = null,
+    val driftStatus: String = "NO_HR_DATA"
+)
+
+data class RecentRunItem(
+    val activityId: String,
+    val date: String,
+    val title: String,
+    val distanceMiles: Double,
+    val rpe: Int? = null,
+    val shoe: String? = null
+)
+
+data class PlannedWorkoutItem(
+    val id: Int,
+    val date: String,
+    val title: String,
+    val modality: String,
+    val intensity: String,
+    val durationMin: Int,
+    val adaptedFrom: String? = null
 )
 
 data class DynamicFocusDirective(
@@ -56,9 +116,235 @@ object AntigravityBridge {
             totalSleepFormatted = "7h 42m",
             deepSleepPercent = 22,
             remSleepPercent = 24,
-            syncSource = "RingConn • Health Connect",
-            lastUpdated = "Today, $nowFormatted"
+            syncSource = "RingConn • Health Connect (Offline)",
+            lastUpdated = "Today, $nowFormatted",
+            isLive = false
         )
+    }
+
+    suspend fun fetchLiveHealthTelemetry(baseUrl: String = BASE_URL): AthleticHealthTelemetry = withContext(Dispatchers.IO) {
+        val nowFormatted = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
+        try {
+            val conn = (URL("${baseUrl.trimEnd('/')}/api/readiness").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 4000
+                readTimeout = 4000
+            }
+            if (conn.responseCode !in 200..299) return@withContext getLiveHealthTelemetry()
+            val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+            val status = json.optString("status", "GREEN").uppercase()
+            val score = when (status) {
+                "GREEN" -> 90
+                "AMBER" -> 76
+                else -> 58
+            }
+            val metrics = json.optJSONObject("metrics") ?: JSONObject()
+            val pol = json.optJSONObject("polarized") ?: JSONObject()
+            val runsArr = json.optJSONArray("recent_runs") ?: JSONArray()
+            val parsedRuns = buildList {
+                for (i in 0 until minOf(runsArr.length(), 3)) {
+                    val ro = runsArr.getJSONObject(i)
+                    val aid = ro.optString("activity_id", "")
+                    if (aid.isNotBlank()) {
+                        add(
+                            RecentRunItem(
+                                activityId = aid,
+                                date = ro.optString("date", ""),
+                                title = ro.optString("title", "Run"),
+                                distanceMiles = ro.optDouble("distance_miles", 0.0),
+                                rpe = if (ro.isNull("rpe")) null else ro.optInt("rpe"),
+                                shoe = ro.optString("shoe", "").ifBlank { null }
+                            )
+                        )
+                    }
+                }
+            }
+            val latestEvalObj = json.optJSONObject("latest_workout_eval")
+            val parsedLatestEval = if (latestEvalObj != null && latestEvalObj.optString("activity_id", "").isNotBlank()) {
+                LatestWorkoutEval(
+                    activityId = latestEvalObj.optString("activity_id"),
+                    title = latestEvalObj.optString("title", "Latest Workout"),
+                    date = latestEvalObj.optString("date", ""),
+                    distanceMiles = latestEvalObj.optDouble("distance_miles", 0.0),
+                    durationMin = latestEvalObj.optDouble("duration_min", 0.0),
+                    avgHr = if (latestEvalObj.isNull("avg_hr")) null else latestEvalObj.optInt("avg_hr"),
+                    paceStr = latestEvalObj.optString("pace_str", ""),
+                    score10 = latestEvalObj.optDouble("score_10", 8.0),
+                    grade = latestEvalObj.optString("grade", "B+"),
+                    verdict = latestEvalObj.optString("verdict", ""),
+                    rpe = if (latestEvalObj.isNull("rpe")) null else latestEvalObj.optInt("rpe"),
+                    shoe = latestEvalObj.optString("shoe", "").ifBlank { null },
+                    ef = if (latestEvalObj.isNull("ef")) null else latestEvalObj.optDouble("ef"),
+                    efDeltaPct = if (latestEvalObj.isNull("ef_delta_pct")) null else latestEvalObj.optDouble("ef_delta_pct"),
+                    paHrPct = if (latestEvalObj.isNull("pa_hr_pct")) null else latestEvalObj.optDouble("pa_hr_pct"),
+                    driftStatus = latestEvalObj.optString("drift_status", "NO_HR_DATA")
+                )
+            } else null
+            val acwrVal = if (metrics.isNull("acwr_28d")) {
+                if (metrics.isNull("acwr_weighted")) null else metrics.optDouble("acwr_weighted")
+            } else {
+                metrics.optDouble("acwr_28d")
+            }
+            AthleticHealthTelemetry(
+                readinessScore = score,
+                readinessAssessment = json.optString("headline", "Readiness $status"),
+                restingHeartRate = metrics.optInt("resting_hr", 49).let { if (it <= 0) 49 else it },
+                baselineRhr = 54,
+                hrvScore = metrics.optInt("hrv", 62).let { if (it <= 0) 62 else it },
+                totalSleepFormatted = "Live Sync",
+                deepSleepPercent = metrics.optInt("deep_pct", 22).let { if (it <= 0) 22 else it },
+                remSleepPercent = metrics.optInt("rem_pct", 24).let { if (it <= 0) 24 else it },
+                syncSource = "Live • Holistic Health API",
+                lastUpdated = "Live, $nowFormatted",
+                isLive = true,
+                status = status,
+                prescribedSession = json.optString("prescribed_session", ""),
+                recommendedShoe = json.optString("recommended_shoe", ""),
+                tendonArmorDoneToday = json.optBoolean("tendon_armor_done_today", false),
+                tendonStreakDays = metrics.optInt("tendon_streak_days", 0),
+                barefootVolumePct = metrics.optDouble("barefoot_volume_pct", 0.0),
+                polarizedEasyPct = pol.optDouble("easy_pct", 80.0),
+                polarizedGrayPct = pol.optDouble("gray_pct", 0.0),
+                polarizedHardPct = pol.optDouble("hard_pct", 20.0),
+                polarizedStatus = pol.optString("status", "80/20 ON TRACK"),
+                blockWeek = json.optInt("block_week", 1),
+                isDeloadWeek = json.optBoolean("is_deload_week", false),
+                acwr28d = acwrVal,
+                acwrStatus = metrics.optString("acwr_status", "NO_DATA"),
+                acute7dLoad = metrics.optDouble("acute_7d_load", 0.0),
+                chronic28dLoad = metrics.optDouble("chronic_28d_load", 0.0),
+                latestWorkoutEval = parsedLatestEval,
+                recentRuns = parsedRuns,
+                activeBlock = json.optString("active_block", ""),
+                goalText = json.optString("goal", "")
+            )
+        } catch (_: Exception) {
+            getLiveHealthTelemetry()
+        }
+    }
+
+    suspend fun fetchPlannedWorkouts(baseUrl: String = BASE_URL): List<PlannedWorkoutItem> = withContext(Dispatchers.IO) {
+        try {
+            val conn = (URL("${baseUrl.trimEnd('/')}/api/plan").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 4000
+                readTimeout = 4000
+            }
+            if (conn.responseCode !in 200..299) return@withContext emptyList()
+            val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+            val arr: JSONArray = json.optJSONArray("workouts") ?: return@withContext emptyList()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    add(
+                        PlannedWorkoutItem(
+                            id = o.optInt("id"),
+                            date = o.optString("date"),
+                            title = o.optString("title"),
+                            modality = o.optString("modality", "run"),
+                            intensity = o.optString("intensity", "moderate"),
+                            durationMin = o.optInt("duration_min", 45),
+                            adaptedFrom = o.optString("adapted_from", "").ifBlank { null }
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun adaptTodayPlan(baseUrl: String = BASE_URL, calvesTight: Boolean = false): String = withContext(Dispatchers.IO) {
+        try {
+            val urlStr = if (calvesTight) {
+                "${baseUrl.trimEnd('/')}/api/plan/adapt?calves_tight=true"
+            } else {
+                "${baseUrl.trimEnd('/')}/api/plan/adapt"
+            }
+            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 5000
+                readTimeout = 5000
+                doOutput = true
+            }
+            OutputStreamWriter(conn.outputStream).use { it.write("") }
+            if (conn.responseCode !in 200..299) return@withContext "Adapt failed (${conn.responseCode})"
+            val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+            val count = json.optInt("adapted_count", 0)
+            val status = json.optString("readiness_status", "GREEN")
+            if (count > 0) {
+                if (calvesTight) "🦶 Calves Tight gate: adapted $count session(s) to Z2 + Tendon Armor"
+                else "Adapted $count session(s) for $status readiness"
+            } else {
+                if (calvesTight) "🦶 Calves Tight logged — no hard track sessions scheduled today"
+                else "No changes needed ($status)"
+            }
+        } catch (e: Exception) {
+            "Backend unreachable (${e.javaClass.simpleName})"
+        }
+    }
+
+    suspend fun applyDeloadWeek(baseUrl: String = BASE_URL): String = withContext(Dispatchers.IO) {
+        try {
+            val conn = (URL("${baseUrl.trimEnd('/')}/api/plan/deload").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 5000
+                readTimeout = 5000
+                doOutput = true
+            }
+            OutputStreamWriter(conn.outputStream).use { it.write("") }
+            if (conn.responseCode !in 200..299) return@withContext "Deload failed (${conn.responseCode})"
+            val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+            val count = json.optInt("scaled_count", 0)
+            "🔄 3:1 Deload applied (-35% volume) to $count session(s)"
+        } catch (e: Exception) {
+            "Backend unreachable (${e.javaClass.simpleName})"
+        }
+    }
+
+    suspend fun tagActivityRpeShoe(
+        activityId: String,
+        rpe: Int? = null,
+        shoe: String? = null,
+        baseUrl: String = BASE_URL
+    ): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val conn = (URL("${baseUrl.trimEnd('/')}/api/activities/${URLEncoder.encode(activityId, "UTF-8")}/tag").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 5000
+                readTimeout = 5000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+            }
+            val body = JSONObject().apply {
+                if (rpe != null) put("rpe", rpe)
+                if (shoe != null) put("shoe", shoe)
+            }
+            OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
+            conn.responseCode in 200..299
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun logTendonArmor(repsPerLeg: Int = 15, baseUrl: String = BASE_URL): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val conn = (URL("${baseUrl.trimEnd('/')}/api/tendon-armor").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 5000
+                readTimeout = 5000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+            }
+            val body = JSONObject().apply {
+                put("reps_per_leg", repsPerLeg)
+                put("notes", "Logged from TrainingLab Mobile")
+            }
+            OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
+            conn.responseCode in 200..299
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun computeDynamicFocus(telemetry: AthleticHealthTelemetry, daysToRace: Int): DynamicFocusDirective {
@@ -152,9 +438,92 @@ object AntigravityBridge {
         }
     }
 
-    suspend fun askAntigravity(query: String): String = withContext(Dispatchers.IO) {
+    suspend fun createPlannedWorkout(
+        date: String,
+        title: String,
+        modality: String = "track",
+        intensity: String = "high",
+        durationMin: Int = 45,
+        notes: String = "",
+        baseUrl: String = BASE_URL
+    ): Boolean = withContext(Dispatchers.IO) {
         try {
-            val url = URL("$BASE_URL/api/chat")
+            val conn = (URL("${baseUrl.trimEnd('/')}/api/plan").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 5000
+                readTimeout = 5000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+            }
+            val body = JSONObject().apply {
+                put("date", date)
+                put("title", title)
+                put("modality", modality)
+                put("intensity", intensity)
+                put("duration_min", durationMin)
+                put("notes", notes)
+                put("source", "traininglab_mobile")
+            }
+            OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
+            conn.responseCode in 200..299
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun askAntigravity(query: String, baseUrl: String = BASE_URL): String = withContext(Dispatchers.IO) {
+        val lower = query.lowercase(Locale.US)
+        if ("debrief" in lower) {
+            val live = fetchLiveHealthTelemetry(baseUrl)
+            val eval = live.latestWorkoutEval
+            if (eval != null) {
+                val driftNote = if (eval.paHrPct != null) {
+                    "Pa:Hr ${eval.paHrPct}% (${eval.driftStatus}${if (eval.ef != null) ", EF ${eval.ef}" else ""})"
+                } else {
+                    "No HR drift telemetry"
+                }
+                val acwrNote = if (live.acwr28d != null) {
+                    "ACWR ${String.format(Locale.US, "%.2f", live.acwr28d)} (${live.acwrStatus})"
+                } else {
+                    "ACWR ${live.acwrStatus}"
+                }
+                val nextCue = when {
+                    live.status == "RED" || live.acwrStatus == "SPIKE_RISK" ->
+                        "Tomorrow: swap impact for 35m Peloton Z1/Z2 flush + Tendon Armor."
+                    eval.driftStatus == "CARDIAC DRIFT" ->
+                        "Tomorrow: cap HR strictly <=142 bpm Z2 + extra electrolytes before running."
+                    else ->
+                        "Tomorrow: ${live.prescribedSession.ifBlank { "proceed with scheduled aerobic/track work" }}."
+                }
+                return@withContext "🧠 POST-RUN DEBRIEF // ${eval.title} (${eval.date})\n" +
+                    "• Score: ${eval.score10}/10 (${eval.grade}) — ${eval.verdict}\n" +
+                    "• Drift & Shoe: $driftNote • ${eval.shoe ?: "Untagged"} • RPE ${eval.rpe ?: "?"}/10\n" +
+                    "• Load & Next: $acwrNote • 80/20 Easy ${live.polarizedEasyPct.toInt()}% • $nextCue"
+            }
+        }
+        if ("adapt" in lower) {
+            return@withContext "⚡ Plan Adapt: ${adaptTodayPlan(baseUrl)}"
+        }
+        if ("plan" in lower || "week" in lower || "schedule" in lower) {
+            val items = fetchPlannedWorkouts(baseUrl)
+            if (items.isNotEmpty()) {
+                val lines = items.take(5).joinToString("\n") { w ->
+                    val adapted = if (w.adaptedFrom != null) " [adapted from ${w.adaptedFrom}]" else ""
+                    "• ${w.date}: ${w.title} (${w.modality}, ${w.durationMin}m)$adapted"
+                }
+                return@withContext "📅 Upcoming Plan (${items.size}):\n$lines"
+            }
+        }
+        if ("speedwork" in lower || "today" in lower || "readiness" in lower || "sleep" in lower) {
+            val live = fetchLiveHealthTelemetry(baseUrl)
+            if (live.isLive) {
+                val session = live.prescribedSession.ifBlank { live.readinessAssessment }
+                val shoe = live.recommendedShoe.ifBlank { "Vibram / Barefoot" }
+                return@withContext "⚡ Live Readiness [${live.status}]: ${live.readinessAssessment}\n• Session: $session\n• Shoe: $shoe\n• RHR: ${live.restingHeartRate} bpm | HRV: ${live.hrvScore}"
+            }
+        }
+        try {
+            val url = URL("${baseUrl.trimEnd('/')}/api/chat")
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 15000

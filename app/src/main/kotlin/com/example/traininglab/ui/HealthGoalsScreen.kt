@@ -1,5 +1,6 @@
 package com.example.traininglab.ui
 
+import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -21,31 +23,59 @@ import androidx.compose.ui.unit.sp
 import com.example.traininglab.data.AntigravityBridge
 import com.example.traininglab.data.AthleticHealthTelemetry
 import com.example.traininglab.data.DynamicFocusDirective
+import com.example.traininglab.data.PlannedWorkoutItem
 import com.example.traininglab.ui.theme.*
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 @Composable
-fun HealthGoalsScreen() {
+fun HealthGoalsScreen(onAskAgyDebrief: (String) -> Unit = {}) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val prefs = remember { context.getSharedPreferences("training_lab_prefs", Context.MODE_PRIVATE) }
+
+    var goalTitle by remember {
+        mutableStateOf(prefs.getString("goal_title", "Spring 2027 Half Marathon") ?: "Spring 2027 Half Marathon")
+    }
+    var goalDateStr by remember {
+        mutableStateOf(prefs.getString("goal_date", "2027-04-18") ?: "2027-04-18")
+    }
+    var backendUrl by remember {
+        mutableStateOf(prefs.getString("backend_url", "http://localhost:8000") ?: "http://localhost:8000")
+    }
+    var showGoalEditor by remember { mutableStateOf(false) }
+
     var telemetry by remember { mutableStateOf(AntigravityBridge.getLiveHealthTelemetry()) }
+    var plannedWorkouts by remember { mutableStateOf<List<PlannedWorkoutItem>>(emptyList()) }
+    var actionFeedback by remember { mutableStateOf<String?>(null) }
     var isRefreshing by remember { mutableStateOf(false) }
 
-    // Dynamic countdown to Post-Thanksgiving 10-Miler: Saturday, Nov 28, 2026 8:00 AM CST
-    val daysToRace = remember {
-        val raceCal = Calendar.getInstance().apply {
-            set(2026, Calendar.NOVEMBER, 28, 8, 0, 0)
-        }
-        val diffMillis = raceCal.timeInMillis - System.currentTimeMillis()
-        val days = TimeUnit.MILLISECONDS.toDays(diffMillis).coerceAtLeast(0)
-        days.toInt()
+    val daysToRace = remember(goalDateStr) {
+        val parsed = runCatching {
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(goalDateStr)
+        }.getOrNull()
+        val targetMillis = parsed?.time ?: Calendar.getInstance().apply {
+            set(2027, Calendar.APRIL, 18, 8, 0, 0)
+        }.timeInMillis
+        val diffMillis = targetMillis - System.currentTimeMillis()
+        TimeUnit.MILLISECONDS.toDays(diffMillis).coerceAtLeast(0).toInt()
     }
 
     var directive by remember {
         mutableStateOf(AntigravityBridge.computeDynamicFocus(telemetry, daysToRace))
+    }
+
+    LaunchedEffect(backendUrl, daysToRace) {
+        isRefreshing = true
+        val live = AntigravityBridge.fetchLiveHealthTelemetry(backendUrl)
+        telemetry = live
+        directive = AntigravityBridge.computeDynamicFocus(live, daysToRace)
+        plannedWorkouts = AntigravityBridge.fetchPlannedWorkouts(backendUrl)
+        isRefreshing = false
     }
 
     var weeklyMilesDone by remember { mutableFloatStateOf(14.2f) }
@@ -86,9 +116,10 @@ fun HealthGoalsScreen() {
                     onClick = {
                         scope.launch {
                             isRefreshing = true
-                            delay(400)
-                            telemetry = AntigravityBridge.getLiveHealthTelemetry()
-                            directive = AntigravityBridge.computeDynamicFocus(telemetry, daysToRace)
+                            val live = AntigravityBridge.fetchLiveHealthTelemetry(backendUrl)
+                            telemetry = live
+                            directive = AntigravityBridge.computeDynamicFocus(live, daysToRace)
+                            plannedWorkouts = AntigravityBridge.fetchPlannedWorkouts(backendUrl)
                             isRefreshing = false
                         }
                     },
@@ -124,7 +155,7 @@ fun HealthGoalsScreen() {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "🦃 PRIMARY TARGET: 10-MILER",
+                            text = "🎯 PRIMARY TARGET (${if (telemetry.isLive) "LIVE" else "OFFLINE"})",
                             fontFamily = FontFamily.Monospace,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
@@ -134,10 +165,11 @@ fun HealthGoalsScreen() {
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(Color(0xFF263300))
+                                .clickable { showGoalEditor = !showGoalEditor }
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             Text(
-                                text = "$daysToRace DAYS TO GO",
+                                text = "$daysToRace DAYS TO GO ✎",
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Black,
@@ -149,17 +181,357 @@ fun HealthGoalsScreen() {
                     Spacer(modifier = Modifier.height(10.dp))
 
                     Text(
-                        text = "Post-Thanksgiving 10-Miler (Nov 28, 2026)",
+                        text = "$goalTitle ($goalDateStr)",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         color = TextWhite
                     )
                     Text(
-                        text = "Target: Sub-1:35:00 (9:30 /mi | 6.32 mph) in Vibram FiveFingers",
+                        text = telemetry.goalText.ifBlank { "Barefoot / Vibram FiveFingers Build • Tap countdown to edit" },
                         fontFamily = FontFamily.Monospace,
                         fontSize = 12.sp,
                         color = CyberCyan
                     )
+
+                    AnimatedVisibility(visible = showGoalEditor) {
+                        Column(
+                            modifier = Modifier.padding(top = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = goalTitle,
+                                onValueChange = {
+                                    goalTitle = it
+                                    prefs.edit().putString("goal_title", it).apply()
+                                },
+                                label = { Text("Race / Goal Title") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = goalDateStr,
+                                onValueChange = {
+                                    goalDateStr = it
+                                    prefs.edit().putString("goal_date", it).apply()
+                                },
+                                label = { Text("Target Date (YYYY-MM-DD)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = backendUrl,
+                                onValueChange = {
+                                    backendUrl = it
+                                    prefs.edit().putString("backend_url", it).apply()
+                                },
+                                label = { Text("Backend URL (Tailscale or localhost:8000)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Live Planner & Tendon Armor Actions
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    val ok = AntigravityBridge.logTendonArmor(15, backendUrl)
+                                    actionFeedback = if (ok) "Tendon Armor logged (2x15)" else "Backend offline"
+                                    telemetry = AntigravityBridge.fetchLiveHealthTelemetry(backendUrl)
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = if (telemetry.tendonArmorDoneToday) "✓ TENDON DONE" else "+ TENDON ARMOR",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                color = VoltLime
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    actionFeedback = AntigravityBridge.adaptTodayPlan(backendUrl)
+                                    plannedWorkouts = AntigravityBridge.fetchPlannedWorkouts(backendUrl)
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = "⚡ ADAPT TODAY",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                color = CyberCyan
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Tendon Streak: ${telemetry.tendonStreakDays}d • Barefoot 7d: ${telemetry.barefootVolumePct}%",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            color = TextMuted
+                        )
+                        TextButton(
+                            onClick = {
+                                scope.launch {
+                                    actionFeedback = AntigravityBridge.adaptTodayPlan(backendUrl, calvesTight = true)
+                                    plannedWorkouts = AntigravityBridge.fetchPlannedWorkouts(backendUrl)
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "🦶 CALVES TIGHT",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = HighEnergyOrange
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    // 80/20 Polarized & 3:1 Deload Row
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "80/20: E ${telemetry.polarizedEasyPct.toInt()}% • G ${telemetry.polarizedGrayPct.toInt()}% • H ${telemetry.polarizedHardPct.toInt()}% (${telemetry.polarizedStatus})",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            color = if (telemetry.polarizedStatus == "GRAY-ZONE CREEP") HighEnergyOrange else CyberCyan,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = {
+                                scope.launch {
+                                    actionFeedback = AntigravityBridge.applyDeloadWeek(backendUrl)
+                                    plannedWorkouts = AntigravityBridge.fetchPlannedWorkouts(backendUrl)
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = if (telemetry.isDeloadWeek) "WK${telemetry.blockWeek} DELOAD" else "WK${telemetry.blockWeek}/4 • DELOAD",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (telemetry.isDeloadWeek) HighEnergyOrange else TextMuted
+                            )
+                        }
+                    }
+
+                    // Latest Workout Report + 1-Tap Post-Run RPE + Shoe Tagging
+                    val latestEval = telemetry.latestWorkoutEval
+                    val latestRun = telemetry.recentRuns.firstOrNull()
+                    if (latestEval != null || latestRun != null) {
+                        val actId = latestEval?.activityId ?: latestRun!!.activityId
+                        val actTitle = latestEval?.title ?: latestRun!!.title
+                        val actDate = latestEval?.date ?: latestRun!!.date
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(DarkSurface)
+                                .border(1.dp, CardBorder, RoundedCornerShape(8.dp))
+                                .padding(10.dp)
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "📊 LATEST: $actTitle ($actDate)",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = CyberCyan,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (latestEval != null) {
+                                        Text(
+                                            text = "${latestEval.score10}/10 (${latestEval.grade})",
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = VoltLime
+                                        )
+                                    }
+                                }
+                                if (latestEval != null) {
+                                    val metaParts = buildList {
+                                        if (latestEval.distanceMiles > 0) add(String.format(Locale.US, "%.2f mi", latestEval.distanceMiles))
+                                        if (latestEval.durationMin > 0) add("${latestEval.durationMin.toInt()}m")
+                                        if (latestEval.paceStr.isNotBlank()) add(latestEval.paceStr)
+                                        if (latestEval.avgHr != null) add("${latestEval.avgHr} bpm")
+                                        if (latestEval.shoe != null) add("👟 ${latestEval.shoe}")
+                                        if (latestEval.rpe != null) add("RPE ${latestEval.rpe}/10")
+                                    }
+                                    if (metaParts.isNotEmpty()) {
+                                        Text(
+                                            text = metaParts.joinToString(" • "),
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 10.sp,
+                                            color = TextWhite
+                                        )
+                                    }
+                                    if (latestEval.verdict.isNotBlank()) {
+                                        Text(
+                                            text = latestEval.verdict,
+                                            fontSize = 11.sp,
+                                            color = TextMuted
+                                        )
+                                    }
+                                    if (latestEval.paHrPct != null || telemetry.acwr28d != null) {
+                                        val driftBadge = if (latestEval.paHrPct != null) {
+                                            "Pa:Hr ${latestEval.paHrPct}% (${latestEval.driftStatus}${if (latestEval.ef != null) " • EF ${latestEval.ef}" else ""})"
+                                        } else {
+                                            ""
+                                        }
+                                        val acwrBadge = if (telemetry.acwr28d != null) {
+                                            "ACWR ${String.format(Locale.US, "%.2f", telemetry.acwr28d)} (${telemetry.acwrStatus})"
+                                        } else {
+                                            "ACWR ${telemetry.acwrStatus}"
+                                        }
+                                        Text(
+                                            text = listOf(driftBadge, acwrBadge).filter { it.isNotBlank() }.joinToString(" | "),
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = when {
+                                                latestEval.driftStatus == "CARDIAC DRIFT" || telemetry.acwrStatus == "SPIKE_RISK" -> HighEnergyOrange
+                                                else -> VoltLime
+                                            }
+                                        )
+                                    }
+                                    if (telemetry.acwr28d != null) {
+                                        val acwrProgress = (telemetry.acwr28d!! / 1.8).toFloat().coerceIn(0.05f, 1.0f)
+                                        LinearProgressIndicator(
+                                            progress = { acwrProgress },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(5.dp)
+                                                .clip(RoundedCornerShape(3.dp)),
+                                            color = when (telemetry.acwrStatus) {
+                                                "SPIKE_RISK", "CAUTION" -> HighEnergyOrange
+                                                "SWEET_SPOT" -> VoltLime
+                                                else -> CyberCyan
+                                            },
+                                            trackColor = CardBorder
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    listOf("Vibram", "Whitin", "Road").forEach { shoeLabel ->
+                                        OutlinedButton(
+                                            onClick = {
+                                                scope.launch {
+                                                    val ok = AntigravityBridge.tagActivityRpeShoe(
+                                                        activityId = actId,
+                                                        shoe = shoeLabel,
+                                                        baseUrl = backendUrl
+                                                    )
+                                                    actionFeedback = if (ok) "👟 Tagged $actTitle -> $shoeLabel" else "⚠️ Tag failed"
+                                                    telemetry = AntigravityBridge.fetchLiveHealthTelemetry(backendUrl)
+                                                }
+                                            },
+                                            modifier = Modifier.weight(1f).height(30.dp),
+                                            contentPadding = PaddingValues(0.dp)
+                                        ) {
+                                            Text(shoeLabel, fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = CyberCyan)
+                                        }
+                                    }
+                                    listOf(4, 6, 8).forEach { rpeVal ->
+                                        OutlinedButton(
+                                            onClick = {
+                                                scope.launch {
+                                                    val ok = AntigravityBridge.tagActivityRpeShoe(
+                                                        activityId = actId,
+                                                        rpe = rpeVal,
+                                                        baseUrl = backendUrl
+                                                    )
+                                                    actionFeedback = if (ok) "🔥 Tagged RPE $rpeVal/10" else "⚠️ RPE tag failed"
+                                                    telemetry = AntigravityBridge.fetchLiveHealthTelemetry(backendUrl)
+                                                }
+                                            },
+                                            modifier = Modifier.height(30.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp)
+                                        ) {
+                                            Text("RPE $rpeVal", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = VoltLime)
+                                        }
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val promptText = "Debrief latest workout: $actTitle ($actDate)" +
+                                            if (latestEval != null) {
+                                                " | ${String.format(Locale.US, "%.2f", latestEval.distanceMiles)} mi, " +
+                                                    "${latestEval.score10}/10 (${latestEval.grade}), ${latestEval.driftStatus}"
+                                            } else ""
+                                        onAskAgyDebrief(promptText)
+                                    },
+                                    modifier = Modifier.fillMaxWidth().height(32.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp)
+                                ) {
+                                    Text("🧠 1-TAP AGY DEBRIEF", fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = CyberCyan)
+                                }
+                            }
+                        }
+                    }
+
+                    if (!actionFeedback.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = actionFeedback!!,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            color = VoltLime
+                        )
+                    }
+
+                    if (plannedWorkouts.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = "UPCOMING PLAN (${plannedWorkouts.size})",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            color = TextMuted
+                        )
+                        plannedWorkouts.take(4).forEach { w ->
+                            Text(
+                                text = "• ${w.date}: ${w.title} (${w.durationMin}m)",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                color = TextWhite
+                            )
+                        }
+                    }
 
                     Spacer(modifier = Modifier.height(14.dp))
 
