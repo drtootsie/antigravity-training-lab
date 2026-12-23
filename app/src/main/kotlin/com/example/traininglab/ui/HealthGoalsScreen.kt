@@ -33,7 +33,7 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 @Composable
-fun HealthGoalsScreen() {
+fun HealthGoalsScreen(onAskAgyDebrief: (String) -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("training_lab_prefs", Context.MODE_PRIVATE) }
@@ -405,6 +405,44 @@ fun HealthGoalsScreen() {
                                             color = TextMuted
                                         )
                                     }
+                                    if (latestEval.paHrPct != null || telemetry.acwr28d != null) {
+                                        val driftBadge = if (latestEval.paHrPct != null) {
+                                            "Pa:Hr ${latestEval.paHrPct}% (${latestEval.driftStatus}${if (latestEval.ef != null) " • EF ${latestEval.ef}" else ""})"
+                                        } else {
+                                            ""
+                                        }
+                                        val acwrBadge = if (telemetry.acwr28d != null) {
+                                            "ACWR ${String.format(Locale.US, "%.2f", telemetry.acwr28d)} (${telemetry.acwrStatus})"
+                                        } else {
+                                            "ACWR ${telemetry.acwrStatus}"
+                                        }
+                                        Text(
+                                            text = listOf(driftBadge, acwrBadge).filter { it.isNotBlank() }.joinToString(" | "),
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = when {
+                                                latestEval.driftStatus == "CARDIAC DRIFT" || telemetry.acwrStatus == "SPIKE_RISK" -> HighEnergyOrange
+                                                else -> VoltLime
+                                            }
+                                        )
+                                    }
+                                    if (telemetry.acwr28d != null) {
+                                        val acwrProgress = (telemetry.acwr28d!! / 1.8).toFloat().coerceIn(0.05f, 1.0f)
+                                        LinearProgressIndicator(
+                                            progress = { acwrProgress },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(5.dp)
+                                                .clip(RoundedCornerShape(3.dp)),
+                                            color = when (telemetry.acwrStatus) {
+                                                "SPIKE_RISK", "CAUTION" -> HighEnergyOrange
+                                                "SWEET_SPOT" -> VoltLime
+                                                else -> CyberCyan
+                                            },
+                                            trackColor = CardBorder
+                                        )
+                                    }
                                 }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -448,6 +486,20 @@ fun HealthGoalsScreen() {
                                             Text("RPE $rpeVal", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = VoltLime)
                                         }
                                     }
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val promptText = "Debrief latest workout: $actTitle ($actDate)" +
+                                            if (latestEval != null) {
+                                                " | ${String.format(Locale.US, "%.2f", latestEval.distanceMiles)} mi, " +
+                                                    "${latestEval.score10}/10 (${latestEval.grade}), ${latestEval.driftStatus}"
+                                            } else ""
+                                        onAskAgyDebrief(promptText)
+                                    },
+                                    modifier = Modifier.fillMaxWidth().height(32.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp)
+                                ) {
+                                    Text("🧠 1-TAP AGY DEBRIEF", fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = CyberCyan)
                                 }
                             }
                         }
