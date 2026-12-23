@@ -282,9 +282,64 @@ object AntigravityBridge {
         }
     }
 
-    suspend fun askAntigravity(query: String): String = withContext(Dispatchers.IO) {
+    suspend fun createPlannedWorkout(
+        date: String,
+        title: String,
+        modality: String = "track",
+        intensity: String = "high",
+        durationMin: Int = 45,
+        notes: String = "",
+        baseUrl: String = BASE_URL
+    ): Boolean = withContext(Dispatchers.IO) {
         try {
-            val url = URL("$BASE_URL/api/chat")
+            val conn = (URL("${baseUrl.trimEnd('/')}/api/plan").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 5000
+                readTimeout = 5000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+            }
+            val body = JSONObject().apply {
+                put("date", date)
+                put("title", title)
+                put("modality", modality)
+                put("intensity", intensity)
+                put("duration_min", durationMin)
+                put("notes", notes)
+                put("source", "traininglab_mobile")
+            }
+            OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
+            conn.responseCode in 200..299
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun askAntigravity(query: String, baseUrl: String = BASE_URL): String = withContext(Dispatchers.IO) {
+        val lower = query.lowercase(Locale.US)
+        if ("adapt" in lower) {
+            return@withContext "⚡ Plan Adapt: ${adaptTodayPlan(baseUrl)}"
+        }
+        if ("plan" in lower || "week" in lower || "schedule" in lower) {
+            val items = fetchPlannedWorkouts(baseUrl)
+            if (items.isNotEmpty()) {
+                val lines = items.take(5).joinToString("\n") { w ->
+                    val adapted = if (w.adaptedFrom != null) " [adapted from ${w.adaptedFrom}]" else ""
+                    "• ${w.date}: ${w.title} (${w.modality}, ${w.durationMin}m)$adapted"
+                }
+                return@withContext "📅 Upcoming Plan (${items.size}):\n$lines"
+            }
+        }
+        if ("speedwork" in lower || "today" in lower || "readiness" in lower || "sleep" in lower) {
+            val live = fetchLiveHealthTelemetry(baseUrl)
+            if (live.isLive) {
+                val session = live.prescribedSession.ifBlank { live.readinessAssessment }
+                val shoe = live.recommendedShoe.ifBlank { "Vibram / Barefoot" }
+                return@withContext "⚡ Live Readiness [${live.status}]: ${live.readinessAssessment}\n• Session: $session\n• Shoe: $shoe\n• RHR: ${live.restingHeartRate} bpm | HRV: ${live.hrvScore}"
+            }
+        }
+        try {
+            val url = URL("${baseUrl.trimEnd('/')}/api/chat")
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 15000

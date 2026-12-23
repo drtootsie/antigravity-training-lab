@@ -3,8 +3,8 @@
 | Unit ID | Title | Mode | Target Files | Verification Command | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `U1` | Live `/api/readiness`, `/api/plan`, & `/api/tendon-armor` client + configurable race goal | `A` | `app/src/main/kotlin/com/example/traininglab/data/AntigravityBridge.kt`, `app/src/main/kotlin/com/example/traininglab/ui/HealthGoalsScreen.kt` | `./gradlew testDebugUnitTest assembleDebug` | `DONE` |
-| `U2` | Phone Weekly Plan view + 1-tap readiness adapt + AI Coach (`AskAgyScreen`) plan actions | `A` | `app/src/main/kotlin/com/example/traininglab/ui/HealthGoalsScreen.kt`, `app/src/main/kotlin/com/example/traininglab/ui/AskAgyScreen.kt` | `./gradlew testDebugUnitTest assembleDebug` | `PENDING` |
-| `U3` | Custom multi-step interval & circuit builder (`TrackArchitectScreen` + `JumpRopeScreen`) synced to `/api/plan` & Garmin queue | `A` | `app/src/main/kotlin/com/example/traininglab/ui/TrackArchitectScreen.kt`, `app/src/main/kotlin/com/example/traininglab/ui/JumpRopeScreen.kt` | `./gradlew testDebugUnitTest assembleDebug` | `PENDING` |
+| `U2` | Phone Weekly Plan view + 1-tap readiness adapt + AI Coach (`AskAgyScreen`) plan actions | `A` | `app/src/main/kotlin/com/example/traininglab/ui/HealthGoalsScreen.kt`, `app/src/main/kotlin/com/example/traininglab/ui/AskAgyScreen.kt` | `./gradlew testDebugUnitTest assembleDebug` | `DONE` |
+| `U3` | Custom multi-step interval & circuit builder (`TrackArchitectScreen` + `JumpRopeScreen`) synced to `/api/plan` & Garmin queue | `A` | `app/src/main/kotlin/com/example/traininglab/ui/TrackArchitectScreen.kt`, `app/src/main/kotlin/com/example/traininglab/ui/JumpRopeScreen.kt` | `./gradlew testDebugUnitTest assembleDebug` | `DONE` |
 
 ## Acceptance Criteria
 - **U1**: `HealthGoalsScreen` fetches live readiness (`GREEN`/`AMBER`/`RED`), shoe rotation, and metrics from `:8000` (with offline fallback), logs Tendon Armor via `POST /api/tendon-armor`, and persists a configurable race/goal date instead of `Nov 28, 2026`.
