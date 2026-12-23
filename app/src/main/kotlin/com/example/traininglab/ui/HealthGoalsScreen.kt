@@ -307,6 +307,152 @@ fun HealthGoalsScreen() {
                         }
                     }
 
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    // 80/20 Polarized & 3:1 Deload Row
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "80/20: E ${telemetry.polarizedEasyPct.toInt()}% • G ${telemetry.polarizedGrayPct.toInt()}% • H ${telemetry.polarizedHardPct.toInt()}% (${telemetry.polarizedStatus})",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            color = if (telemetry.polarizedStatus == "GRAY-ZONE CREEP") HighEnergyOrange else CyberCyan,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = {
+                                scope.launch {
+                                    actionFeedback = AntigravityBridge.applyDeloadWeek(backendUrl)
+                                    plannedWorkouts = AntigravityBridge.fetchPlannedWorkouts(backendUrl)
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = if (telemetry.isDeloadWeek) "WK${telemetry.blockWeek} DELOAD" else "WK${telemetry.blockWeek}/4 • DELOAD",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (telemetry.isDeloadWeek) HighEnergyOrange else TextMuted
+                            )
+                        }
+                    }
+
+                    // Latest Workout Report + 1-Tap Post-Run RPE + Shoe Tagging
+                    val latestEval = telemetry.latestWorkoutEval
+                    val latestRun = telemetry.recentRuns.firstOrNull()
+                    if (latestEval != null || latestRun != null) {
+                        val actId = latestEval?.activityId ?: latestRun!!.activityId
+                        val actTitle = latestEval?.title ?: latestRun!!.title
+                        val actDate = latestEval?.date ?: latestRun!!.date
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(DarkSurface)
+                                .border(1.dp, CardBorder, RoundedCornerShape(8.dp))
+                                .padding(10.dp)
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "📊 LATEST: $actTitle ($actDate)",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = CyberCyan,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (latestEval != null) {
+                                        Text(
+                                            text = "${latestEval.score10}/10 (${latestEval.grade})",
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = VoltLime
+                                        )
+                                    }
+                                }
+                                if (latestEval != null) {
+                                    val metaParts = buildList {
+                                        if (latestEval.distanceMiles > 0) add(String.format(Locale.US, "%.2f mi", latestEval.distanceMiles))
+                                        if (latestEval.durationMin > 0) add("${latestEval.durationMin.toInt()}m")
+                                        if (latestEval.paceStr.isNotBlank()) add(latestEval.paceStr)
+                                        if (latestEval.avgHr != null) add("${latestEval.avgHr} bpm")
+                                        if (latestEval.shoe != null) add("👟 ${latestEval.shoe}")
+                                        if (latestEval.rpe != null) add("RPE ${latestEval.rpe}/10")
+                                    }
+                                    if (metaParts.isNotEmpty()) {
+                                        Text(
+                                            text = metaParts.joinToString(" • "),
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 10.sp,
+                                            color = TextWhite
+                                        )
+                                    }
+                                    if (latestEval.verdict.isNotBlank()) {
+                                        Text(
+                                            text = latestEval.verdict,
+                                            fontSize = 11.sp,
+                                            color = TextMuted
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    listOf("Vibram", "Whitin", "Road").forEach { shoeLabel ->
+                                        OutlinedButton(
+                                            onClick = {
+                                                scope.launch {
+                                                    val ok = AntigravityBridge.tagActivityRpeShoe(
+                                                        activityId = actId,
+                                                        shoe = shoeLabel,
+                                                        baseUrl = backendUrl
+                                                    )
+                                                    actionFeedback = if (ok) "👟 Tagged $actTitle -> $shoeLabel" else "⚠️ Tag failed"
+                                                    telemetry = AntigravityBridge.fetchLiveHealthTelemetry(backendUrl)
+                                                }
+                                            },
+                                            modifier = Modifier.weight(1f).height(30.dp),
+                                            contentPadding = PaddingValues(0.dp)
+                                        ) {
+                                            Text(shoeLabel, fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = CyberCyan)
+                                        }
+                                    }
+                                    listOf(4, 6, 8).forEach { rpeVal ->
+                                        OutlinedButton(
+                                            onClick = {
+                                                scope.launch {
+                                                    val ok = AntigravityBridge.tagActivityRpeShoe(
+                                                        activityId = actId,
+                                                        rpe = rpeVal,
+                                                        baseUrl = backendUrl
+                                                    )
+                                                    actionFeedback = if (ok) "🔥 Tagged RPE $rpeVal/10" else "⚠️ RPE tag failed"
+                                                    telemetry = AntigravityBridge.fetchLiveHealthTelemetry(backendUrl)
+                                                }
+                                            },
+                                            modifier = Modifier.height(30.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp)
+                                        ) {
+                                            Text("RPE $rpeVal", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = VoltLime)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     if (!actionFeedback.isNullOrBlank()) {
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(

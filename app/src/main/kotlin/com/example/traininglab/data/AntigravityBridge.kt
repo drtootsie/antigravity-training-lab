@@ -30,8 +30,40 @@ data class AthleticHealthTelemetry(
     val tendonArmorDoneToday: Boolean = false,
     val tendonStreakDays: Int = 0,
     val barefootVolumePct: Double = 0.0,
+    val polarizedEasyPct: Double = 80.0,
+    val polarizedGrayPct: Double = 0.0,
+    val polarizedHardPct: Double = 20.0,
+    val polarizedStatus: String = "80/20 ON TRACK",
+    val blockWeek: Int = 1,
+    val isDeloadWeek: Boolean = false,
+    val latestWorkoutEval: LatestWorkoutEval? = null,
+    val recentRuns: List<RecentRunItem> = emptyList(),
     val activeBlock: String = "",
     val goalText: String = ""
+)
+
+data class LatestWorkoutEval(
+    val activityId: String,
+    val title: String,
+    val date: String,
+    val distanceMiles: Double,
+    val durationMin: Double,
+    val avgHr: Int?,
+    val paceStr: String,
+    val score10: Double,
+    val grade: String,
+    val verdict: String,
+    val rpe: Int? = null,
+    val shoe: String? = null
+)
+
+data class RecentRunItem(
+    val activityId: String,
+    val date: String,
+    val title: String,
+    val distanceMiles: Double,
+    val rpe: Int? = null,
+    val shoe: String? = null
 )
 
 data class PlannedWorkoutItem(
@@ -99,6 +131,43 @@ object AntigravityBridge {
                 else -> 58
             }
             val metrics = json.optJSONObject("metrics") ?: JSONObject()
+            val pol = json.optJSONObject("polarized") ?: JSONObject()
+            val runsArr = json.optJSONArray("recent_runs") ?: JSONArray()
+            val parsedRuns = buildList {
+                for (i in 0 until minOf(runsArr.length(), 3)) {
+                    val ro = runsArr.getJSONObject(i)
+                    val aid = ro.optString("activity_id", "")
+                    if (aid.isNotBlank()) {
+                        add(
+                            RecentRunItem(
+                                activityId = aid,
+                                date = ro.optString("date", ""),
+                                title = ro.optString("title", "Run"),
+                                distanceMiles = ro.optDouble("distance_miles", 0.0),
+                                rpe = if (ro.isNull("rpe")) null else ro.optInt("rpe"),
+                                shoe = ro.optString("shoe", "").ifBlank { null }
+                            )
+                        )
+                    }
+                }
+            }
+            val latestEvalObj = json.optJSONObject("latest_workout_eval")
+            val parsedLatestEval = if (latestEvalObj != null && latestEvalObj.optString("activity_id", "").isNotBlank()) {
+                LatestWorkoutEval(
+                    activityId = latestEvalObj.optString("activity_id"),
+                    title = latestEvalObj.optString("title", "Latest Workout"),
+                    date = latestEvalObj.optString("date", ""),
+                    distanceMiles = latestEvalObj.optDouble("distance_miles", 0.0),
+                    durationMin = latestEvalObj.optDouble("duration_min", 0.0),
+                    avgHr = if (latestEvalObj.isNull("avg_hr")) null else latestEvalObj.optInt("avg_hr"),
+                    paceStr = latestEvalObj.optString("pace_str", ""),
+                    score10 = latestEvalObj.optDouble("score_10", 8.0),
+                    grade = latestEvalObj.optString("grade", "B+"),
+                    verdict = latestEvalObj.optString("verdict", ""),
+                    rpe = if (latestEvalObj.isNull("rpe")) null else latestEvalObj.optInt("rpe"),
+                    shoe = latestEvalObj.optString("shoe", "").ifBlank { null }
+                )
+            } else null
             AthleticHealthTelemetry(
                 readinessScore = score,
                 readinessAssessment = json.optString("headline", "Readiness $status"),
@@ -117,6 +186,14 @@ object AntigravityBridge {
                 tendonArmorDoneToday = json.optBoolean("tendon_armor_done_today", false),
                 tendonStreakDays = metrics.optInt("tendon_streak_days", 0),
                 barefootVolumePct = metrics.optDouble("barefoot_volume_pct", 0.0),
+                polarizedEasyPct = pol.optDouble("easy_pct", 80.0),
+                polarizedGrayPct = pol.optDouble("gray_pct", 0.0),
+                polarizedHardPct = pol.optDouble("hard_pct", 20.0),
+                polarizedStatus = pol.optString("status", "80/20 ON TRACK"),
+                blockWeek = json.optInt("block_week", 1),
+                isDeloadWeek = json.optBoolean("is_deload_week", false),
+                latestWorkoutEval = parsedLatestEval,
+                recentRuns = parsedRuns,
                 activeBlock = json.optString("active_block", ""),
                 goalText = json.optString("goal", "")
             )
@@ -183,6 +260,49 @@ object AntigravityBridge {
             }
         } catch (e: Exception) {
             "Backend unreachable (${e.javaClass.simpleName})"
+        }
+    }
+
+    suspend fun applyDeloadWeek(baseUrl: String = BASE_URL): String = withContext(Dispatchers.IO) {
+        try {
+            val conn = (URL("${baseUrl.trimEnd('/')}/api/plan/deload").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 5000
+                readTimeout = 5000
+                doOutput = true
+            }
+            OutputStreamWriter(conn.outputStream).use { it.write("") }
+            if (conn.responseCode !in 200..299) return@withContext "Deload failed (${conn.responseCode})"
+            val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+            val count = json.optInt("scaled_count", 0)
+            "🔄 3:1 Deload applied (-35% volume) to $count session(s)"
+        } catch (e: Exception) {
+            "Backend unreachable (${e.javaClass.simpleName})"
+        }
+    }
+
+    suspend fun tagActivityRpeShoe(
+        activityId: String,
+        rpe: Int? = null,
+        shoe: String? = null,
+        baseUrl: String = BASE_URL
+    ): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val conn = (URL("${baseUrl.trimEnd('/')}/api/activities/${URLEncoder.encode(activityId, "UTF-8")}/tag").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 5000
+                readTimeout = 5000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+            }
+            val body = JSONObject().apply {
+                if (rpe != null) put("rpe", rpe)
+                if (shoe != null) put("shoe", shoe)
+            }
+            OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
+            conn.responseCode in 200..299
+        } catch (_: Exception) {
+            false
         }
     }
 
