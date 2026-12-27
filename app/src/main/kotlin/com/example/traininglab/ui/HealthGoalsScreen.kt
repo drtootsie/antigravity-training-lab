@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.traininglab.data.AntigravityBridge
 import com.example.traininglab.data.AthleticHealthTelemetry
+import com.example.traininglab.data.DeepAnalysisSnapshot
 import com.example.traininglab.data.DynamicFocusDirective
 import com.example.traininglab.data.PlannedWorkoutItem
 import com.example.traininglab.ui.theme.*
@@ -50,6 +51,7 @@ fun HealthGoalsScreen(onAskAgyDebrief: (String) -> Unit = {}) {
     var showGoalEditor by remember { mutableStateOf(false) }
 
     var telemetry by remember { mutableStateOf(AntigravityBridge.getLiveHealthTelemetry()) }
+    var deepAnalysis by remember { mutableStateOf(DeepAnalysisSnapshot()) }
     var plannedWorkouts by remember { mutableStateOf<List<PlannedWorkoutItem>>(emptyList()) }
     var actionFeedback by remember { mutableStateOf<String?>(null) }
     var isRefreshing by remember { mutableStateOf(false) }
@@ -75,6 +77,7 @@ fun HealthGoalsScreen(onAskAgyDebrief: (String) -> Unit = {}) {
         telemetry = live
         directive = AntigravityBridge.computeDynamicFocus(live, daysToRace)
         plannedWorkouts = AntigravityBridge.fetchPlannedWorkouts(backendUrl)
+        deepAnalysis = AntigravityBridge.fetchDeepAnalysis()
         isRefreshing = false
     }
 
@@ -120,6 +123,7 @@ fun HealthGoalsScreen(onAskAgyDebrief: (String) -> Unit = {}) {
                             telemetry = live
                             directive = AntigravityBridge.computeDynamicFocus(live, daysToRace)
                             plannedWorkouts = AntigravityBridge.fetchPlannedWorkouts(backendUrl)
+                            deepAnalysis = AntigravityBridge.fetchDeepAnalysis()
                             isRefreshing = false
                         }
                     },
@@ -859,6 +863,14 @@ fun HealthGoalsScreen(onAskAgyDebrief: (String) -> Unit = {}) {
                     }
                 }
             }
+        }
+
+        // 4.5 Deep Analysis & Sub-2:00 Gap Gate
+        item {
+            DeepAnalysisCard(
+                snapshot = deepAnalysis,
+                onAskAgyDebrief = onAskAgyDebrief
+            )
         }
 
         // 5. Benchmark Progression

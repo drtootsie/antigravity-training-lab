@@ -85,6 +85,16 @@ data class PlannedWorkoutItem(
     val adaptedFrom: String? = null
 )
 
+data class DeepAnalysisSnapshot(
+    val polarizedSummary: String = "87% Easy • 13% Mod • 0% Hard (On Target 80/20)",
+    val acwrSummary: String = "1.08x SWEET_SPOT • Downhill 72h: 0.0m (low)",
+    val hmGapSummary: String = "2:15:23 vs 1:59:59 (-924s, 89% shape)",
+    val thresholdGate: String = "GREEN: Safe for 1x controlled threshold (15-20m)",
+    val crossDomainSummary: String = "6d active • 9d tendon • 83 AI-DLC shipped • 506 games",
+    val isThresholdGreen: Boolean = true,
+    val isLiveRemote: Boolean = false
+)
+
 data class DynamicFocusDirective(
     val statusBadge: String,
     val title: String,
@@ -540,6 +550,72 @@ object AntigravityBridge {
             json.optString("response", "Telemetry received.")
         } catch (e: Exception) {
             "⚡ Antigravity Agent: For a 5:40 mile pace on 800m repeats, target 2:48–2:50 per interval with 90s recovery jog. Recovery score is optimal for speed endurance today."
+        }
+    }
+
+    suspend fun fetchDeepAnalysis(): DeepAnalysisSnapshot = withContext(Dispatchers.IO) {
+        try {
+            fun getJson(urlStr: String): JSONObject? {
+                val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 4000
+                    readTimeout = 4000
+                }
+                if (conn.responseCode !in 200..299) return null
+                return JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+            }
+
+            val fit = getJson("https://drtootsie.github.io/data/fitness_stats.json") ?: return@withContext DeepAnalysisSnapshot()
+            val ai = getJson("https://drtootsie.github.io/data/aidlc_progress.json")
+            val gm = getJson("https://drtootsie.github.io/data/gaming_stats.json")
+
+            val scorecard = fit.optJSONObject("scorecard") ?: JSONObject()
+            val balance = fit.optJSONObject("training_balance") ?: JSONObject()
+            val win30 = balance.optJSONObject("windows")?.optJSONObject("30d") ?: JSONObject()
+            val race = fit.optJSONObject("race_projection") ?: JSONObject()
+            val heatmap = fit.optJSONObject("consistency_heatmap") ?: JSONObject()
+
+            val easyPct = win30.optInt("easy_pct", 87)
+            val modPct = win30.optInt("moderate_pct", 13)
+            val hardPct = win30.optInt("hard_pct", 0)
+            val polStatus = win30.optString("polarized_status", "On Target (80/20)")
+
+            val acwr = scorecard.optDouble("acwr_weighted", 1.08)
+            val dh72 = balance.optDouble("downhill_72h_m", 0.0)
+            val dhRisk = balance.optString("downhill_risk", "low")
+            val acwrFlag = when {
+                acwr > 1.3 -> "SPIKE_RISK"
+                acwr in 0.01..0.79 -> "UNDERLOAD"
+                else -> "SWEET_SPOT"
+            }
+
+            val projTime = race.optString("projected_time_str", "2:15:23")
+            val goalTime = race.optString("goal_time_str", "1:59:59")
+            val gapSec = race.optInt("gap_sec", 924)
+            val hmShape = race.optInt("hm_shape_pct", 89)
+            val greenGate = dhRisk == "low" && dh72 <= 50.0 && acwr in 0.8..1.25 && hardPct < 10
+            val gateText = if (greenGate) {
+                "GREEN: Safe for 1x controlled threshold (15-20m)"
+            } else {
+                "HOLD_EASY: Keep 100% Z1/Z2 until downhill/ACWR clears"
+            }
+
+            val streak = heatmap.optInt("current_streak_days", 6)
+            val tendon = scorecard.optInt("tendon_armor_streak_days", 9)
+            val shipped = ai?.optJSONObject("summary")?.optInt("total_features_shipped", 83) ?: 83
+            val games = gm?.optJSONObject("summary")?.optInt("total_games", 506) ?: 506
+
+            DeepAnalysisSnapshot(
+                polarizedSummary = "${easyPct}% Easy • ${modPct}% Mod • ${hardPct}% Hard ($polStatus)",
+                acwrSummary = "${String.format(Locale.US, "%.2f", acwr)}x $acwrFlag • Downhill 72h: ${String.format(Locale.US, "%.1f", dh72)}m ($dhRisk)",
+                hmGapSummary = "$projTime vs $goalTime (-${gapSec}s, ${hmShape}% shape)",
+                thresholdGate = gateText,
+                crossDomainSummary = "${streak}d active • ${tendon}d tendon • $shipped AI-DLC shipped • $games games",
+                isThresholdGreen = greenGate,
+                isLiveRemote = true
+            )
+        } catch (_: Exception) {
+            DeepAnalysisSnapshot()
         }
     }
 }
