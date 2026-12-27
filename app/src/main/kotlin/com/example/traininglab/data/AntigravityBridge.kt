@@ -1,5 +1,6 @@
 package com.example.traininglab.data
 
+import com.example.traininglab.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -97,10 +98,10 @@ object AntigravityBridge {
     private const val BASE_URL = "http://localhost:8000"
     private const val PIN = "1012"
 
-    private const val CLIENT_ID = "REDACTED_CLIENT_ID"
-    private const val CLIENT_SECRET = "REDACTED_CLIENT_SECRET"
-    private const val REFRESH_TOKEN = "REDACTED_REFRESH_TOKEN"
-    private const val QUEUE_LIST_ID = "eFJQdEUzeFF2VVU3OGtPTA"
+    private val CLIENT_ID = BuildConfig.GOOGLE_TASKS_CLIENT_ID
+    private val CLIENT_SECRET = BuildConfig.GOOGLE_TASKS_CLIENT_SECRET
+    private val REFRESH_TOKEN = BuildConfig.GOOGLE_TASKS_REFRESH_TOKEN
+    private val QUEUE_LIST_ID = BuildConfig.GOOGLE_TASKS_QUEUE_LIST_ID
 
     private var cachedToken: String? = null
     private var tokenExpiry: Long = 0L

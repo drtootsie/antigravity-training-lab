@@ -1,7 +1,22 @@
+import java.util.Properties
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.compose.compiler)
   alias(libs.plugins.kotlin.serialization)
+}
+
+val localProperties = Properties().apply {
+  val file = rootProject.file("local.properties")
+  if (file.exists()) {
+    file.inputStream().use(::load)
+  }
+}
+
+fun secretField(propKey: String, envKey: String): String {
+  val value = localProperties.getProperty(propKey) ?: System.getenv(envKey) ?: ""
+  val escaped = value.replace("\\", "\\\\").replace("\"", "\\\"")
+  return "\"$escaped\""
 }
 
 android {
@@ -17,6 +32,10 @@ android {
     targetSdk = 36
     versionCode = 1
     versionName = "1.0"
+    buildConfigField("String", "GOOGLE_TASKS_CLIENT_ID", secretField("google.tasks.clientId", "GOOGLE_TASKS_CLIENT_ID"))
+    buildConfigField("String", "GOOGLE_TASKS_CLIENT_SECRET", secretField("google.tasks.clientSecret", "GOOGLE_TASKS_CLIENT_SECRET"))
+    buildConfigField("String", "GOOGLE_TASKS_REFRESH_TOKEN", secretField("google.tasks.refreshToken", "GOOGLE_TASKS_REFRESH_TOKEN"))
+    buildConfigField("String", "GOOGLE_TASKS_QUEUE_LIST_ID", secretField("google.tasks.queueListId", "GOOGLE_TASKS_QUEUE_LIST_ID"))
   }
 
   buildTypes {
@@ -32,7 +51,7 @@ android {
   buildFeatures {
     compose = true
     aidl = false
-    buildConfig = false
+    buildConfig = true
     shaders = false
   }
 
